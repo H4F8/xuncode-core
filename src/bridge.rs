@@ -106,11 +106,11 @@ pub extern "system" fn Java_com_xunkal1_xuncode_NativeCore_nativeInvoke(
 ) -> jstring {
     let method_s = env
         .get_string(&method)
-        .map(|s| s.to_string())
+        .map(String::from)
         .unwrap_or_default();
     let args_s = env
         .get_string(&args_json)
-        .map(|s| s.to_string())
+        .map(String::from)
         .unwrap_or_default();
     let args: Value = serde_json::from_str(&args_s).unwrap_or_else(|_| json!({}));
     let response = match dispatch(&method_s, &args) {
