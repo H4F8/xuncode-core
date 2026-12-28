@@ -31,27 +31,23 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
         dp[n][j] = false;
     }
     for i in (0..n).rev() {
-        // Pattern suffix can match an empty text suffix.
-        dp[i][m] = if p[i] == b'*' {
-            if i + 1 < n && p[i + 1] == b'*' {
-                dp[i + 2][m]
-            } else {
-                dp[i + 1][m]
-            }
-        } else {
-            false
-        };
-        for j in (0..m).rev() {
-            dp[i][j] = if p[i] == b'*' {
-                if i + 1 < n && p[i + 1] == b'*' {
-                    dp[i + 2][j] || dp[i][j + 1]
-                } else {
-                    dp[i + 1][j] || (t[j] != b'/' && dp[i][j + 1])
-                }
+        let is_double_star = p[i] == b'*' && i + 1 < n && p[i + 1] == b'*';
+        let is_globstar_dir = is_double_star && i + 2 < n && p[i + 2] == b'/';
+        for j in (0..=m).rev() {
+            dp[i][j] = if is_globstar_dir {
+                // `**/` matches zero or more complete directory segments.
+                let at_boundary = j == 0 || t[j - 1] == b'/';
+                (at_boundary && dp[i + 3][j]) || (j < m && dp[i][j + 1])
+            } else if is_double_star {
+                // `**` matches anything, including `/`.
+                dp[i + 2][j] || (j < m && dp[i][j + 1])
+            } else if p[i] == b'*' {
+                // `*` matches anything except `/`.
+                dp[i + 1][j] || (j < m && t[j] != b'/' && dp[i][j + 1])
             } else if p[i] == b'?' {
-                t[j] != b'/' && dp[i + 1][j + 1]
+                j < m && t[j] != b'/' && dp[i + 1][j + 1]
             } else {
-                p[i] == t[j] && dp[i + 1][j + 1]
+                j < m && p[i] == t[j] && dp[i + 1][j + 1]
             };
         }
     }
@@ -87,7 +83,15 @@ pub fn find_files(root: &str, pattern: &str, limit: usize) -> Result<Vec<String>
             continue;
         }
         let rel = relative_slash_path(root_path, entry.path());
-        if glob_match(pattern, &rel) {
+        let matched = if pattern.contains('/') {
+            glob_match(pattern, &rel)
+        } else {
+            // Basename-only patterns (e.g. `*.txt`) also match nested files,
+            // mirroring the plugin workspace search fallback.
+            let base = rel.rsplit('/').next().unwrap_or(rel.as_str());
+            glob_match(pattern, &rel) || glob_match(pattern, base)
+        };
+        if matched {
             out.push(entry.path().to_string_lossy().into_owned());
         }
     }

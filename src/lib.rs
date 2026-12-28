@@ -9,6 +9,7 @@
 mod archive;
 mod bridge;
 mod fs_ops;
+mod proxy;
 mod pty;
 
 use std::collections::HashMap;

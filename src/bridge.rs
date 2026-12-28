@@ -6,7 +6,7 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::{json, Value};
 
-use crate::{archive, fs_ops};
+use crate::{archive, fs_ops, proxy};
 
 fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key)
@@ -93,6 +93,22 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
             let count = archive::extract_archive(path, out_dir)?;
             Ok(json!(count))
         }
+        "proxy.start" => {
+            let host = arg_str(args, "host")?;
+            let port = args
+                .get("port")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| "missing port argument".to_string())?;
+            if port == 0 || port > u16::MAX as u64 {
+                return Err("invalid port".to_string());
+            }
+            let username = args.get("username").and_then(|v| v.as_str()).unwrap_or("");
+            let password = args.get("password").and_then(|v| v.as_str()).unwrap_or("");
+            let local = proxy::start(host, port as u16, username, password)?;
+            Ok(json!(local))
+        }
+        "proxy.stop" => Ok(json!(proxy::stop())),
+        "proxy.status" => Ok(json!({"port": proxy::current_port()})),
         other => Err(format!("Unknown core method: {other}")),
     }
 }
