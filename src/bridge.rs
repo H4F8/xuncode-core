@@ -99,18 +99,18 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
 
 #[no_mangle]
 pub extern "system" fn Java_com_xunkal1_xuncode_NativeCore_nativeInvoke(
-    mut env: JNIEnv,
+    env: JNIEnv,
     _this: JObject,
     method: JString,
     args_json: JString,
 ) -> jstring {
     let method_s = env
         .get_string(&method)
-        .map(|s| s.into())
+        .map(|s| s.to_string())
         .unwrap_or_default();
     let args_s = env
         .get_string(&args_json)
-        .map(|s| s.into())
+        .map(|s| s.to_string())
         .unwrap_or_default();
     let args: Value = serde_json::from_str(&args_s).unwrap_or_else(|_| json!({}));
     let response = match dispatch(&method_s, &args) {
