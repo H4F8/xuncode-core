@@ -99,7 +99,7 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
 
 #[no_mangle]
 pub extern "system" fn Java_com_xunkal1_xuncode_NativeCore_nativeInvoke(
-    env: JNIEnv,
+    mut env: JNIEnv,
     _this: JObject,
     method: JString,
     args_json: JString,
