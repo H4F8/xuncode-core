@@ -110,6 +110,52 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
         "proxy.stop" => Ok(json!(proxy::stop())),
         "proxy.status" => Ok(json!({"port": proxy::current_port()})),
         "plugin.smokeTest" => crate::plugin_runtime::smoke_test(),
+        "plugin.load" => {
+            let plugin_id = arg_str(args, "pluginId")?;
+            let code = arg_str(args, "code")?;
+            crate::plugin_runtime::load(plugin_id, code)
+        }
+        "plugin.dispose" => {
+            let plugin_id = arg_str(args, "pluginId")?;
+            crate::plugin_runtime::dispose(plugin_id);
+            Ok(json!(true))
+        }
+        "plugin.poll" => {
+            let plugin_id = arg_str(args, "pluginId")?;
+            crate::plugin_runtime::poll(plugin_id)
+        }
+        "plugin.respond" => {
+            let plugin_id = arg_str(args, "pluginId")?;
+            let call_id = args
+                .get("callId")
+                .and_then(|v| v.as_u64())
+                .ok_or_else(|| "missing callId".to_string())?;
+            let ok = arg_bool(args, "ok", false);
+            let value = args
+                .get("value")
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "null".to_string());
+            let error = args
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            crate::plugin_runtime::respond(plugin_id, call_id, ok, value, error)
+        }
+        "plugin.fireHook" => {
+            let plugin_id = arg_str(args, "pluginId")?;
+            let name = arg_str(args, "name")?;
+            let payload = args
+                .get("payload")
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "null".to_string());
+            crate::plugin_runtime::fire_hook(plugin_id, name, &payload)
+        }
+        "plugin.runCommand" => {
+            let plugin_id = arg_str(args, "pluginId")?;
+            let command_id = arg_str(args, "commandId")?;
+            crate::plugin_runtime::run_command(plugin_id, command_id)
+        }
         "git.listRepos" => {
             let token = arg_str(args, "token")?;
             let proxy = git_sync::ProxyCfg::from_json(args.get("proxy"))?;
