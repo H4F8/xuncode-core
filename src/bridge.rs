@@ -109,6 +109,7 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
         }
         "proxy.stop" => Ok(json!(proxy::stop())),
         "proxy.status" => Ok(json!({"port": proxy::current_port()})),
+        "plugin.smokeTest" => crate::plugin_runtime::smoke_test(),
         "git.listRepos" => {
             let token = arg_str(args, "token")?;
             let proxy = git_sync::ProxyCfg::from_json(args.get("proxy"))?;

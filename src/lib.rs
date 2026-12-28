@@ -10,6 +10,7 @@ mod archive;
 mod bridge;
 mod fs_ops;
 mod git_sync;
+mod plugin_runtime;
 mod proxy;
 mod pty;
 
