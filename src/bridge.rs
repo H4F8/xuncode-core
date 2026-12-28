@@ -1,0 +1,173 @@
+//! JNI bridge for non-terminal Rust core services (workspace fs/search and
+//! archive extraction). Exposed as `NativeCore.nativeInvoke(method, argsJson)`.
+
+use jni::objects::{JObject, JString};
+use jni::sys::jstring;
+use jni::JNIEnv;
+use serde_json::{json, Value};
+
+use crate::{archive, fs_ops};
+
+fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
+    args.get(key)
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| format!("missing string argument: {key}"))
+}
+
+fn arg_bool(args: &Value, key: &str, default: bool) -> bool {
+    args.get(key).and_then(|v| v.as_bool()).unwrap_or(default)
+}
+
+fn arg_usize(args: &Value, key: &str, default: usize) -> usize {
+    args.get(key)
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize)
+        .unwrap_or(default)
+}
+
+pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
+    match method {
+        "fs.readFile" => {
+            let path = arg_str(args, "path")?;
+            Ok(match fs_ops::read_file(path)? {
+                Some(s) => Value::String(s),
+                None => Value::Null,
+            })
+        }
+        "fs.writeFile" => {
+            let path = arg_str(args, "path")?;
+            let data = arg_str(args, "data")?;
+            let append = arg_bool(args, "append", false);
+            fs_ops::write_file(path, data, append)?;
+            Ok(json!(true))
+        }
+        "fs.delete" => {
+            let path = arg_str(args, "path")?;
+            let recursive = arg_bool(args, "recursive", true);
+            Ok(json!(fs_ops::delete_path(path, recursive)?))
+        }
+        "fs.deleteFile" => {
+            let path = arg_str(args, "path")?;
+            Ok(json!(fs_ops::delete_file(path)?))
+        }
+        "fs.deleteDir" => {
+            let path = arg_str(args, "path")?;
+            Ok(json!(fs_ops::delete_dir(path)?))
+        }
+        "fs.createDir" => {
+            let path = arg_str(args, "path")?;
+            Ok(json!(fs_ops::create_dir(path)?))
+        }
+        "fs.exists" => {
+            let path = arg_str(args, "path")?;
+            Ok(json!(fs_ops::exists(path)?))
+        }
+        "fs.listDir" => {
+            let path = arg_str(args, "path")?;
+            Ok(Value::Array(fs_ops::list_dir(path)?))
+        }
+        "fs.copy" => {
+            let from = arg_str(args, "from")?;
+            let to = arg_str(args, "to")?;
+            Ok(json!(fs_ops::copy_path(from, to)?))
+        }
+        "fs.move" => {
+            let from = arg_str(args, "from")?;
+            let to = arg_str(args, "to")?;
+            Ok(json!(fs_ops::move_path(from, to)?))
+        }
+        "fs.stat" => {
+            let path = arg_str(args, "path")?;
+            Ok(fs_ops::stat(path)?.unwrap_or(Value::Null))
+        }
+        "workspace.findFiles" => {
+            let root = arg_str(args, "root")?;
+            let pattern = args.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
+            let limit = arg_usize(args, "limit", 1000);
+            let files = fs_ops::find_files(root, pattern, limit)?;
+            Ok(json!(files))
+        }
+        "archive.extract" => {
+            let path = arg_str(args, "path")?;
+            let out_dir = arg_str(args, "outDir")?;
+            let count = archive::extract_archive(path, out_dir)?;
+            Ok(json!(count))
+        }
+        other => Err(format!("Unknown core method: {other}")),
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_xunkal1_xuncode_NativeCore_nativeInvoke(
+    mut env: JNIEnv,
+    _this: JObject,
+    method: JString,
+    args_json: JString,
+) -> jstring {
+    let method_s = env
+        .get_string(&method)
+        .map(|s| s.into())
+        .unwrap_or_default();
+    let args_s = env
+        .get_string(&args_json)
+        .map(|s| s.into())
+        .unwrap_or_default();
+    let args: Value = serde_json::from_str(&args_s).unwrap_or_else(|_| json!({}));
+    let response = match dispatch(&method_s, &args) {
+        Ok(result) => json!({ "ok": true, "result": result }),
+        Err(error) => json!({ "ok": false, "error": error }),
+    };
+    let text = serde_json::to_string(&response)
+        .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"serialize failed\"}".to_string());
+    env.new_string(text)
+        .map(|s| s.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "xuncode_bridge_{tag}_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn dispatch_fs_roundtrip() {
+        let dir = temp_dir("fs");
+        let path = dir.join("a.txt");
+        let args = json!({"path": path.to_str().unwrap(), "data": "abc"});
+        assert_eq!(
+            dispatch("fs.writeFile", &args).unwrap(),
+            json!(true)
+        );
+        assert_eq!(
+            dispatch("fs.readFile", &json!({"path": path.to_str().unwrap()})).unwrap(),
+            json!("abc")
+        );
+        let listed = dispatch("fs.listDir", &json!({"path": dir.to_str().unwrap()})).unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        let found = dispatch(
+            "workspace.findFiles",
+            &json!({"root": dir.to_str().unwrap(), "pattern": "**/*.txt", "limit": 10}),
+        )
+        .unwrap();
+        assert_eq!(found.as_array().unwrap().len(), 1);
+        assert!(dispatch("fs.delete", &json!({"path": path.to_str().unwrap()})).unwrap() == json!(true));
+        assert!(dispatch("fs.readFile", &json!({"path": path.to_str().unwrap()})).unwrap().is_null());
+        assert!(dispatch("unknown.method", &json!({})).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
