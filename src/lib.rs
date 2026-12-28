@@ -9,6 +9,7 @@
 mod archive;
 mod bridge;
 mod fs_ops;
+mod git_sync;
 mod proxy;
 mod pty;
 

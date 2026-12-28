@@ -6,7 +6,7 @@ use jni::sys::jstring;
 use jni::JNIEnv;
 use serde_json::{json, Value};
 
-use crate::{archive, fs_ops, proxy};
+use crate::{archive, fs_ops, git_sync, proxy};
 
 fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
     args.get(key)
@@ -109,6 +109,32 @@ pub fn dispatch(method: &str, args: &Value) -> Result<Value, String> {
         }
         "proxy.stop" => Ok(json!(proxy::stop())),
         "proxy.status" => Ok(json!({"port": proxy::current_port()})),
+        "git.listRepos" => {
+            let token = arg_str(args, "token")?;
+            let proxy = git_sync::ProxyCfg::from_json(args.get("proxy"))?;
+            git_sync::list_repos(token, proxy)
+        }
+        "git.status" | "git.pull" | "git.push" => {
+            let token = arg_str(args, "token")?;
+            let owner = arg_str(args, "owner")?;
+            let repo = arg_str(args, "repo")?;
+            let branch = args.get("branch").and_then(|v| v.as_str());
+            let local_path = arg_str(args, "localPath")?;
+            let proxy = git_sync::ProxyCfg::from_json(args.get("proxy"))?;
+            match method {
+                "git.status" => {
+                    git_sync::check_status(token, owner, repo, branch, local_path, proxy)
+                }
+                "git.pull" => git_sync::pull(token, owner, repo, branch, local_path, proxy),
+                _ => {
+                    let message = args
+                        .get("message")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Update from XunCode");
+                    git_sync::push(token, owner, repo, branch, local_path, message, proxy)
+                }
+            }
+        }
         other => Err(format!("Unknown core method: {other}")),
     }
 }
